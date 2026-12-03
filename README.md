@@ -1,5 +1,7 @@
 # Telegram Exporter / TGX
 
+Current source version / Текущая версия исходников: **0.1.0**. GitHub: [cyberianin](https://github.com/cyberianin).
+
 [Русский](#русский) · [English](#english)
 
 ## Русский

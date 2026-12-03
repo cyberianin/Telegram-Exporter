@@ -479,6 +479,7 @@ class ExportEngine:
     def write_jsonl(self, dialog: DialogRecord, output: Path, job_id: str | None = None) -> int:
         count = 0
         temporary = output.with_suffix(output.suffix + ".tmp")
+        archive_root = output.parent.resolve()
         with temporary.open("w", encoding="utf-8", newline="\n") as file:
             source = (
                 self.store.stream_job(job_id)
@@ -492,23 +493,24 @@ class ExportEngine:
                     record["sender_username"] = dialog.username
                 download = record.get("media_download") or {}
                 if download.get("path"):
-                    media_path = Path(download["path"])
-                    if not media_path.resolve().is_relative_to(output.parent.resolve()):
+                    media_path = Path(download["path"]).resolve()
+                    if not media_path.is_relative_to(archive_root):
                         import shutil
 
                         destination = output.parent / f"{output.stem}-media" / media_path.name
                         destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination = destination.resolve()
+                        if not destination.is_relative_to(archive_root):
+                            raise ValueError("Media path escapes archive directory")
                         shutil.copyfile(media_path, destination)
+                        media_path = destination
                         self.store.update_media(
                             record["account_id"],
                             record["peer_id"],
                             record["message_id"],
-                            path=str(destination.resolve()),
+                            path=str(media_path),
                         )
-                        download["path"] = str(destination.resolve())
-                    download["path"] = os.path.relpath(download["path"], output.parent).replace(
-                        "\\", "/"
-                    )
+                    download["path"] = media_path.relative_to(archive_root).as_posix()
                     body = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
                 file.write(body)
                 file.write("\n")

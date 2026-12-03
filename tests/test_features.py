@@ -78,10 +78,42 @@ class Features(unittest.IsolatedAsyncioTestCase):
             manifest = convert_archive(source, output, format, page_size=2)
             self.assertEqual(manifest["message_count"], 3)
             self.assertTrue(verify_jsonl(output)["valid"])
-        self.assertEqual(len(json.loads((self.root / "converted.json").read_text())["messages"]), 3)
+        converted = (self.root / "converted.json").read_text(encoding="utf-8")
+        self.assertEqual(len(json.loads(converted)["messages"]), 3)
         connection = sqlite3.connect(self.root / "converted.sqlite")
         self.assertEqual(connection.execute("SELECT count(*) FROM messages").fetchone()[0], 3)
         connection.close()
+
+    async def test_media_archive_paths_are_relative_under_symlinked_output_parent(self):
+        from tgx.models import HistoryPage
+
+        class MediaTransport(FakeTransport):
+            async def history_page(self, peer_id, *, max_id, limit):
+                page = await super().history_page(peer_id, max_id=max_id, limit=limit)
+                return HistoryPage(
+                    [replace(m, media={"photo": {}}) for m in page.messages], page.has_more
+                )
+
+            async def download_media(self, peer, identity, path):
+                return path.write_bytes(b"photo")
+
+        actual_parent = self.root / "actual"
+        actual_parent.mkdir()
+        alias_parent = self.root / "alias"
+        try:
+            alias_parent.symlink_to(actual_parent, target_is_directory=True)
+        except (NotImplementedError, OSError) as error:
+            self.skipTest(f"Directory symlinks are unavailable: {error}")
+
+        output = alias_parent / "archive.jsonl"
+        await ExportEngine(MediaTransport([1]), self.store, "main").export(
+            42, output, options=ExportOptions(media="full")
+        )
+
+        download = next(records(output))["media_download"]
+        self.assertEqual(download["status"], "downloaded")
+        self.assertEqual(download["path"], "archive-media/42_1.jpg")
+        self.assertTrue(verify_jsonl(output)["valid"])
 
     async def test_media_queue_does_not_hold_a_wal_read_snapshot(self):
         from test_engine import message
